@@ -1,6 +1,7 @@
 {
     "domain": "edinplus",
     "name": "eDIN+",
+    "categories": ["lighting.lighting_systems"],
     "codeowners": ["@sftgunner"],
     "config_flow": true,
     "documentation": "https://github.com/sftgunner/edinplus-integration",
@@ -8,5 +9,5 @@
     "iot_class": "local_push",
     "issue_tracker": "https://github.com/sftgunner/edinplus-integration/issues",
     "requirements": [],
-    "version": "0.8.1"
+    "version": "0.8.2"
 }
