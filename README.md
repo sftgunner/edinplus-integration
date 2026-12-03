@@ -16,21 +16,21 @@ This component communicates with the NPU over a combination of HTTP and TCP usin
 
 Inputs (keypads, IO modules etc) generate device triggers that can be used in HA automations automation
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation via HACS
 
 > :warning: _This component is still in development. It is possible that you will need to completely remove and reinstall this component in order to upgrade to the latest version, losing any entities defined in automations._
 
-This component can be easily installed via the Home Assistant Community Store (HACS).
+This component can be easily installed via the Home Assistant Marketplace.
 
-If you have not done so already, [follow the instructions to install HACS](https://hacs.xyz/docs/setup/download/) on your HomeAssistant instance.
-
-Following that, install the eDIN+ integration using the button below:
+Install the eDIN+ integration using the button below:
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sftgunner&repository=edinplus-integration&category=integration)
 
 Then follow the steps in ["Configuration"](#configuration) below.
 
-This method allows for installing updates through HACS.
+<!-- ha-marketplace:exclude-end -->
 
 ### Configuration
 
