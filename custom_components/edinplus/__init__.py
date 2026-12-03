@@ -21,6 +21,15 @@ from .edinplus import EdinPlusConfig, edinplus_NPU_instance, NPUAccessError, NPU
 # eg <light.py> and <sensor.py>
 PLATFORMS: list[str] = ["sensor","light","switch","button","binary_sensor","scene","select"]
 
+
+def npu_device_id(hass, npu) -> str:
+    """Return the registry ID of the NPU device."""
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, npu._id)})
+    if device is None:
+        raise RuntimeError(f"NPU device is not registered: {npu._id}")
+    return device.id
+
+
 async def async_setup_entry(hass, entry) -> bool:
     """Set up NPU from config entry."""
     # Build a config and hub instance that is HA-agnostic.
@@ -51,6 +60,16 @@ async def async_setup_entry(hass, entry) -> bool:
             raise ConfigEntryNotReady("Cannot connect to the NPU via HTTP and TCP")
         await edinplus_npu.start()
         await edinplus_npu.async_edinplus_check_systeminfo()
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, edinplus_npu._id)},
+            name=f"NPU {edinplus_npu._hostname}",
+            sw_version=edinplus_npu.tcp_version,
+            manufacturer=edinplus_npu.manufacturer,
+            model=edinplus_npu.model,
+            serial_number=edinplus_npu.serial_num,
+            configuration_url=f"http://{edinplus_npu._hostname}",
+        )
     except (NPUAuthenticationError, NPUAccessError) as exc:
         await edinplus_npu.stop()
         raise ConfigEntryAuthFailed("NPU credentials or administrator access required") from exc

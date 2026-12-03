@@ -45,7 +45,6 @@ class EdinPlusScene(Scene):
         #     name=scene.name,
         #     manufacturer=scene.hub.manufacturer,
         #     model="eDIN+ Scene",
-        #     via_device=(DOMAIN, scene.hub._id),
         # )
 
     async def async_activate(self, **kwargs: Any) -> None:

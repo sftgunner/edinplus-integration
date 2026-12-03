@@ -2,7 +2,7 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
 
-Tested on HA 2022.12.6 - 2025.11.0 and eDIN+ firmware SW00120.2.4.1.44 - SW00120.2.4.2.51. 
+Requires Home Assistant 2026.8.0 or later. Tested with eDIN+ firmware SW00120.2.4.1.44 - SW00120.2.4.2.51.
 
 > :warning: There is a known bug in NPU firmware SW00120.2.4.2.37 and older where DMX zones might be "discovered" where there shouldn't be any in reality. Please reach out to Mode Technical support to update your NPU if this is an issue (see [#11](https://github.com/sftgunner/edinplus-integration/issues/11)).
 

@@ -5,6 +5,7 @@ from typing import Any
 
 import logging
 from .const import DOMAIN
+from . import npu_device_id
 
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.components.binary_sensor import BinarySensorEntity
@@ -67,7 +68,7 @@ class EdinPlusBinarySensor(BinarySensorEntity):
                 model=self._binary_sensor.model,
                 manufacturer=self._binary_sensor.hub.manufacturer,
                 suggested_area=suggested_area,
-                via_device=(DOMAIN, self._binary_sensor.hub._id),
+                via_device_id=npu_device_id(self.hass, self._binary_sensor.hub),
                 configuration_url=f"http://{self._binary_sensor.hub._hostname}",
             )
         
@@ -78,7 +79,7 @@ class EdinPlusBinarySensor(BinarySensorEntity):
             model=self._binary_sensor.model,
             manufacturer=self._binary_sensor.hub.manufacturer,
             suggested_area=suggested_area,
-            via_device=(DOMAIN,self._binary_sensor.hub._id),
+            via_device_id=npu_device_id(self.hass, self._binary_sensor.hub),
             configuration_url=f"http://{self._binary_sensor.hub._hostname}",
         )
 

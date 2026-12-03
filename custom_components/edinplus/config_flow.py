@@ -104,9 +104,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for eDIN+."""
 
     VERSION = 1
-    # Define connection class (defined in homeassistant/config_entries.py) as Local Polling
-    # This should be changed to Local Push, as the TCP stream method means HA is informed by the NPU of any changes
-    CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_POLL
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""

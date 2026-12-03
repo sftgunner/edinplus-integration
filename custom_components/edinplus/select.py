@@ -5,6 +5,7 @@ import logging
 
 from .edinplus import edinplus_dmx_channel_instance
 from .const import DOMAIN, DEFAULT_COLOUR_PALETTE_NAMES
+from . import npu_device_id
 
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.components.select import SelectEntity
@@ -76,7 +77,7 @@ class EdinPlusDMXRGBPresetSelector(SelectEntity):
             model=self._light.model,
             manufacturer=self._light.hub.manufacturer,
             suggested_area=suggested_area,
-            via_device=(DOMAIN, self._light.hub._id),
+            via_device_id=npu_device_id(self.hass, self._light.hub),
             configuration_url=f"http://{self._light.hub._hostname}",
         )
 
@@ -148,7 +149,7 @@ class EdinPlusDMXTWPresetSelector(SelectEntity):
             model=self._light.model,
             manufacturer=self._light.hub.manufacturer,
             suggested_area=suggested_area,
-            via_device=(DOMAIN, self._light.hub._id),
+            via_device_id=npu_device_id(self.hass, self._light.hub),
             configuration_url=f"http://{self._light.hub._hostname}",
         )
 

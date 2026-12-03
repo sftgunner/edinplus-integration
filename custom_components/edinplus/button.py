@@ -5,6 +5,7 @@ from typing import Any
 
 import logging
 from .const import DOMAIN
+from . import npu_device_id
 
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.components.button import ButtonEntity
@@ -69,7 +70,7 @@ class EdinPlusRelayPulseButton(ButtonEntity):
             model=self._button.model,
             manufacturer=self._button.hub.manufacturer,
             suggested_area=suggested_area,
-            via_device=(DOMAIN,self._button.hub._id),
+            via_device_id=npu_device_id(self.hass, self._button.hub),
             configuration_url=f"http://{self._button.hub._hostname}",
         )
 
