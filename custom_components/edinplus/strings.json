@@ -3,19 +3,51 @@
         "step": {
             "user": {
                 "data": {
-                "host": "Hostname (IP address)",
-                "username": "username",
-                "password": "password"
+                    "host": "Hostname (IP address)",
+                    "username": "NPU administrator username (optional)",
+                    "password": "NPU administrator password (optional)",
+                    "tcp_port": "TCP Port",
+                    "use_chan_to_scn_proxy": "Use channel-to-scene proxy",
+                    "tcp_preflight_hold": "TCP connection check length (seconds)",
+                    "keep_alive_interval": "Keep-alive interval (seconds)",
+                    "keep_alive_timeout": "Keep-alive timeout (seconds)",
+                    "systeminfo_interval": "System info interval (seconds)",
+                    "reconnect_delay": "Initial reconnect delay (seconds)",
+                    "max_reconnect_delay": "Max reconnect delay (seconds)",
+                    "auto_suggest_areas": "Automatically suggest and create areas"
+                }
+            },
+            "reauth_confirm": {
+                "description": "Enter the NPU administrator credentials, or leave both fields blank for public access.",
+                "data": {
+                    "username": "NPU administrator username",
+                    "password": "NPU administrator password"
+                }
+            },
+            "reconfigure": {
+                "data": {
+                    "tcp_preflight_hold": "TCP connection check length (seconds)",
+                    "keep_alive_interval": "Keep-alive interval (seconds)",
+                    "keep_alive_timeout": "Keep-alive timeout (seconds)",
+                    "systeminfo_interval": "System info interval (seconds)",
+                    "reconnect_delay": "Initial reconnect delay (seconds)",
+                    "max_reconnect_delay": "Max reconnect delay (seconds)"
                 }
             }
         },
         "error": {
             "cannot_connect": "Cannot connect to device",
-            "invalid_auth": "Invalid authentication (username or password incorrect)",
+            "invalid_auth": "Invalid credentials. Enter both fields; commas, semicolons and line breaks are unsupported, as are colons in usernames.",
+            "admin_required": "The NPU discovery service requires an administrator account.",
+            "invalid_port": "Invalid TCP port (must be between 1 and 65535)",
+            "invalid_number": "Invalid number (must be 0 or greater)",
+            "no_entry": "No existing entry found to reconfigure",
+            "update_failed": "Failed to update configuration",
             "unknown": "An unknown error occurred"
         },
         "abort": {
-            "already_configured": "This device has already been configured"
+            "already_configured": "This device has already been configured",
+            "reconfigure_successful": "Settings updated successfully"
         }
     }
 }

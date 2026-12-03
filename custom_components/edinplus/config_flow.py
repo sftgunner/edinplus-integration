@@ -7,21 +7,24 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries, exceptions
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import selector
 
-from .edinplus import edinplus_NPU_instance, EdinPlusConfig
+from .edinplus import edinplus_NPU_instance, EdinPlusConfig, NPUAccessError, NPUAuthenticationError
 
 # Import constants
 from .const import *
 
 _LOGGER = logging.getLogger(__name__)
 
-# This is the schema that used to display the UI to the user.
-# At the moment user is asked for the NPU address and TCP port.
-# In future it could be useful to add support for username/password if setup on NPU
 DATA_SCHEMA = vol.Schema(
     {
         vol.Required("host"): str,
+        vol.Optional(CONF_USERNAME): str,
+        vol.Optional(CONF_PASSWORD): selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        ),
         vol.Optional("tcp_port", default=DEFAULT_TCP_PORT): int,
         vol.Optional("tcp_preflight_hold", default=DEFAULT_TCP_PREFLIGHT_HOLD): vol.Coerce(float),
         vol.Optional("use_chan_to_scn_proxy", default=True): bool,
@@ -58,11 +61,17 @@ async def validate_input(hass: HomeAssistant, data: dict) -> dict[str, Any]:
     if tcp_preflight_hold < 0:
         raise InvalidPreflightHold
 
-    # NPU instance is initialised (see edinplus.py for more details)
-    # This really ought to go through some verification to ensure the NPU is where it says it is, and supports TCP/HTTP without username/password
-    # Have left example code below commented out for reference
+    username = data.get(CONF_USERNAME, "")
+    password = data.get(CONF_PASSWORD, "")
+    if bool(username) != bool(password) or any(
+        char in username or char in password for char in ",;\r\n"
+    ) or ":" in username:
+        raise InvalidCredentials
+
     config = EdinPlusConfig(
         hostname=data["host"],
+        username=username,
+        password=password,
         tcp_port=tcp_port,
         tcp_preflight_hold=tcp_preflight_hold,
         use_chan_to_scn_proxy=data.get("use_chan_to_scn_proxy", True),
@@ -126,6 +135,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["tcp_port"] = "invalid_port"
             except InvalidPreflightHold:
                 errors["tcp_preflight_hold"] = "invalid_number"
+            except (InvalidCredentials, NPUAuthenticationError):
+                errors["base"] = "invalid_auth"
+            except NPUAccessError:
+                errors["base"] = "admin_required"
             except Exception:  # pylint: disable=broad-except
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
@@ -134,6 +147,39 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
         )
+
+    async def async_step_reauth(self, entry_data):
+        """Start reauthentication for an existing entry."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input=None):
+        """Validate replacement credentials before updating the entry."""
+        entry = self._get_reauth_entry()
+        errors = {}
+        if user_input is not None:
+            data = {
+                **entry.data,
+                CONF_USERNAME: user_input.get(CONF_USERNAME, ""),
+                CONF_PASSWORD: user_input.get(CONF_PASSWORD, ""),
+            }
+            try:
+                await validate_input(self.hass, data)
+            except (InvalidCredentials, NPUAuthenticationError):
+                errors["base"] = "invalid_auth"
+            except NPUAccessError:
+                errors["base"] = "admin_required"
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_update_reload_and_abort(entry, data=data)
+
+        schema = vol.Schema({
+            vol.Optional(CONF_USERNAME, default=entry.data.get(CONF_USERNAME, "")): str,
+            vol.Optional(CONF_PASSWORD): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+            ),
+        })
+        return self.async_show_form(step_id="reauth_confirm", data_schema=schema, errors=errors)
 
     async def async_step_reconfigure(self, user_input=None):
         """Handle reconfigure step to adjust timing parameters.
@@ -228,3 +274,7 @@ class InvalidPort(exceptions.HomeAssistantError):
 
 class InvalidPreflightHold(exceptions.HomeAssistantError):
     """Error to indicate there is an invalid TCP pre-flight hold value."""
+
+
+class InvalidCredentials(exceptions.HomeAssistantError):
+    """Error to indicate credentials cannot be sent to the NPU."""

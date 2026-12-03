@@ -46,13 +46,13 @@ async def tcp_receive_message(reader: asyncio.StreamReader) -> str:
         return ""
     return data.decode()
 
-# Async method of interrogating NPU via HTTP. 
-# Used for discovery only
-async def async_retrieve_from_npu(endpoint):
-    async with aiohttp.ClientSession() as session:
-        async with session.get(endpoint) as resp:
-            response = await resp.text()
-    return response
+class NPUAuthenticationError(Exception):
+    """The NPU rejected the configured credentials."""
+
+
+class NPUAccessError(Exception):
+    """The NPU account cannot access the discovery service."""
+
 
 @dataclass
 class EdinPlusConfig:
@@ -68,6 +68,8 @@ class EdinPlusConfig:
     reconnect_delay: int = DEFAULT_MIN_RECONNECT_DELAY
     max_reconnect_delay: int = DEFAULT_MAX_RECONNECT_DELAY
     auto_suggest_areas: bool = True
+    username: str = ""
+    password: str = field(default="", repr=False)
 
 class edinplus_NPU_instance:
     """Connection manager for a single eDIN+ NPU.
@@ -83,6 +85,7 @@ class edinplus_NPU_instance:
         LOGGER.debug(f"[{hostname}] Configuration: TCP port={config.tcp_port}, use_chan_to_scn_proxy={config.use_chan_to_scn_proxy}, keep_alive_interval={config.keep_alive_interval}, keep_alive_timeout={config.keep_alive_timeout}, systeminfo_interval={config.systeminfo_interval}, reconnect_delay={config.reconnect_delay}, max_reconnect_delay={config.max_reconnect_delay}, auto_suggest_areas={config.auto_suggest_areas}")
 
         self._config: EdinPlusConfig = config
+        self.auth_failure_callback: Optional[Callable[[], None]] = None
         self._hostname: str = hostname
         self._name: str = hostname
         self._tcpport: int = config.tcp_port
@@ -182,6 +185,51 @@ class edinplus_NPU_instance:
     # Lifecycle management
     # ------------------------------------------------------------------
 
+    async def _authenticate_tcp(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Set the user on a TCP connection and verify the NPU's reply."""
+        if not self._config.username:
+            return
+
+        # The long acknowledgement echoes the password; never log this exchange.
+        writer.write(f"$USER,{self._config.username},{self._config.password};".encode())
+        await writer.drain()
+
+        async def read_result() -> None:
+            while True:
+                response = await tcp_receive_message(reader)
+                if not response:
+                    raise ConnectionError("NPU closed connection during authentication")
+                if response.startswith("!USERERR,"):
+                    parts = response.strip().rstrip(";").split(",")
+                    if len(parts) != 3 or parts[1] != self._config.username:
+                        raise ConnectionError("Invalid NPU authentication response")
+                    if parts[2] != "0":
+                        raise NPUAuthenticationError("NPU rejected credentials")
+                    return
+                if response.startswith("!VERSION,"):
+                    await self.async_response_handler(response)
+
+        await asyncio.wait_for(read_result(), timeout=CONNECTION_TEST_TIMEOUT_TCP)
+
+    def _http_auth(self) -> Optional[aiohttp.BasicAuth]:
+        """Return credentials for an HTTP request, if configured."""
+        if self._config.username:
+            return aiohttp.BasicAuth(self._config.username, self._config.password, encoding="utf-8")
+        return None
+
+    async def _retrieve_info(self, what: str, timeout: float = 300) -> str:
+        """Retrieve an NPU discovery export with administrator access."""
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"http://{self._hostname}/info?what={what}",
+                auth=self._http_auth(),
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as resp:
+                if resp.status in (401, 403):
+                    raise NPUAccessError("NPU discovery requires administrator access")
+                resp.raise_for_status()
+                return await resp.text()
+
     async def async_test_connection(self) -> bool:
         """Test connectivity to the NPU via both HTTP and TCP.
 
@@ -189,37 +237,14 @@ class edinplus_NPU_instance:
         Returns False if either connection fails.
         """
         
-        # Test HTTP connectivity
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"http://{self._hostname}/info?what=names",
-                    timeout=aiohttp.ClientTimeout(total=CONNECTION_TEST_TIMEOUT_HTTP)
-                ) as resp:
-                    if resp.status != 200:
-                        LOGGER.error(
-                            "[%s] HTTP connection failed with status %d",
-                            self._hostname,
-                            resp.status,
-                        )
-                        return False
-                    LOGGER.debug("[%s] HTTP connection test successful", self._hostname)
-        except asyncio.TimeoutError:
-            LOGGER.error("[%s] HTTP connection timed out", self._hostname)
-            return False
-        except aiohttp.ClientError as exc:
-            LOGGER.error("[%s] HTTP connection failed: %s", self._hostname, exc)
-            return False
-        except Exception as exc:
-            LOGGER.error("[%s] Unexpected error testing HTTP: %s", self._hostname, exc)
-            return False
-
         # Test TCP connectivity
+        writer = None
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(self._hostname, self._tcpport),
                 timeout=CONNECTION_TEST_TIMEOUT_TCP
             )
+            await self._authenticate_tcp(reader, writer)
             LOGGER.debug("[%s] TCP connection test successful", self._hostname)
 
             # Hold briefly before close; some NPUs leave a zombie socket when
@@ -227,14 +252,6 @@ class edinplus_NPU_instance:
             if self._config.tcp_preflight_hold > 0:
                 await asyncio.sleep(self._config.tcp_preflight_hold)
             
-            # Clean up test connection
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except Exception:
-                LOGGER.warning("[%s] Error while closing test TCP connection, skipping close and relying on NPU to terminate", self._hostname)
-                pass
-                
         except asyncio.TimeoutError:
             LOGGER.error(
                 "[%s] TCP connection to port %d timed out",
@@ -250,12 +267,18 @@ class edinplus_NPU_instance:
                 exc,
             )
             return False
-        except Exception as exc:
-            LOGGER.error(
-                "[%s] Unexpected error testing TCP: %s",
-                self._hostname,
-                exc,
-            )
+        finally:
+            if writer is not None:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except OSError as exc:
+                    LOGGER.warning("[%s] Error closing test TCP connection: %s", self._hostname, exc)
+
+        try:
+            await self._retrieve_info("names", CONNECTION_TEST_TIMEOUT_HTTP)
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            LOGGER.error("[%s] HTTP connection failed: %s", self._hostname, exc)
             return False
 
         return True
@@ -350,12 +373,8 @@ class edinplus_NPU_instance:
             
     async def async_edinplus_check_systeminfo(self) -> None:
         # Download and store the NPU configuration endpoints
-        self.info_what_names = await async_retrieve_from_npu(
-            f"http://{self._hostname}/info?what=names"
-        )
-        self.info_what_levels = await async_retrieve_from_npu(
-            f"http://{self._hostname}/info?what=levels"
-        )
+        self.info_what_names = await self._retrieve_info("names")
+        self.info_what_levels = await self._retrieve_info("levels")
         
         # Check system information from the NPU
         # This is used to get the serial number, edit and adjust timestamps
@@ -412,30 +431,27 @@ class edinplus_NPU_instance:
 
                 self.reader = reader
                 self.writer = writer
+                output = await asyncio.wait_for(tcp_receive_message(reader), CONNECTION_TEST_TIMEOUT_TCP)
+                if output.rstrip() != "!GATRDY;":
+                    raise ConnectionError("NPU did not send its ready message")
+                await self._authenticate_tcp(reader, writer)
+                await tcp_send_message(writer, "$EVENTS,1;")
                 self.online = True
                 self.comms_retry_attempts = 0
                 # Reset reconnect attempts counter on successful connect
                 self.reconnect_attempts = 0
                 self._reconnect_delay = self._config.reconnect_delay
 
-                # Register to receive all events
-                await tcp_send_message(self.writer, "$EVENTS,1;")
-                output = await tcp_receive_message(self.reader)
-
-                if output.rstrip() == "":
-                    LOGGER.error(
-                        "[%s] No TCP response from NPU after registration. Please restart the NPU (Configuration -> Tools -> Reinitialise system -> Reboot system) if the problem persists.",
-                        self._hostname,
-                    )
-                elif output.rstrip() == "!GATRDY;":
-                    LOGGER.info("[%s] TCP connection established successfully (GATRDY)", self._hostname)
-                    return
-                else:
-                    LOGGER.error(
-                        "[%s] TCP connection not ready; received message: %s",
-                        self._hostname,
-                        output,
-                    )
+                LOGGER.info("[%s] TCP connection established successfully (GATRDY)", self._hostname)
+                return
+            except (NPUAuthenticationError, asyncio.CancelledError):
+                if self.writer is not None:
+                    self.writer.close()
+                    await self.writer.wait_closed()
+                self.reader = None
+                self.writer = None
+                self.online = False
+                raise
             except Exception as exc:  # pragma: no cover - network error path
                 LOGGER.error(
                     "[%s] Unable to establish TCP connection within (%s)s: %s",
@@ -443,6 +459,12 @@ class edinplus_NPU_instance:
                     CONNECTION_TEST_TIMEOUT_TCP,
                     exc,
                 )
+
+            if self.writer is not None:
+                self.writer.close()
+                await self.writer.wait_closed()
+                self.reader = None
+                self.writer = None
 
             # Count this as a reconnection attempt
             try:
@@ -632,6 +654,10 @@ class edinplus_NPU_instance:
                     continue
 
                 await self.async_edinplus_check_systeminfo()
+        except NPUAccessError:
+            LOGGER.error("[%s] NPU discovery requires administrator access", self._hostname)
+            if self.auth_failure_callback:
+                self.auth_failure_callback()
         except asyncio.CancelledError:  # pragma: no cover
             LOGGER.debug("[%s] Systeminfo loop cancelled", self._hostname)
         except Exception as exc:
@@ -1124,6 +1150,10 @@ class edinplus_NPU_instance:
                     continue
 
                 await self.async_response_handler(response)
+        except NPUAuthenticationError:
+            LOGGER.error("[%s] NPU rejected credentials", self._hostname)
+            if self.auth_failure_callback:
+                self.auth_failure_callback()
         except asyncio.CancelledError:  # pragma: no cover - cooperative cancel
             LOGGER.debug("[%s] Monitor loop cancelled", self._hostname)
         except Exception as exc:

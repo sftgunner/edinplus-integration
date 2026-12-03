@@ -45,6 +45,7 @@ Then add the integration through the integrations page [https://{ip}:8123/config
 | Option | Description | Default | 
 | --- | --- | --- |
 |Hostname | IP address (or hostname) of the eDIN+ NPU | |
+|NPU administrator username and password | Optional when the NPU has no user accounts. If user accounts are configured, use an administrator account for discovery. | None |
 |TCP Port | Gateway control port (as found on NPU in Settings -> Network services -> Enable gateway control -> Use port) | 26 |
 |Use channel-to-scene proxy| Whether to try and link channels to scenes to inherit fade times | enabled|
 |Automatically suggest and create areas | The integration will try and assign Mode devices to areas with the same name as in eDIN+, and will create them in HA if they don't already exist | enabled|
@@ -53,6 +54,13 @@ Then add the integration through the integrations page [https://{ip}:8123/config
 |System info interval | How often HA will check that no devices have been added/removed from the NPU that it needs to rediscover | 300 |
 |Initial reconnect delay| If a connection is lost, how long will HA wait (minimum) between reconnection attempts | 60† |
 |Max reconnect delay| If a connection is lost, how long will HA wait (maximum) between reconnection attempts | 180† |
+
+##### Authentication notes
+- The NPU's Info discovery service requires administrator privileges when user accounts are configured. 
+- Gateway commands are subject to the account's access permissions.
+- Credentials are sent unencrypted over the local network using HTTP Basic authentication and the TCP gateway protocol; use a trusted network. 
+- Home Assistant will prompt for credentials again if they are rejected or access to discovery is lost.
+- The gateway protocol does not support commas, semicolons or line breaks in credentials; HTTP Basic authentication also prohibits colons in usernames.
 
 † These settings will depend on whether the NPU has TCP keepalive enabled or disabled. The integration will be able to recover from outages faster with it enabled, but it is classed by Mode Lighting as an "advanced feature". 
 

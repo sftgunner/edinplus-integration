@@ -1,17 +1,21 @@
 """The eDIN+ (by Mode Lighting) HomeAssistant integration"""
 from __future__ import annotations
 
+import asyncio
 import logging
+
+import aiohttp
 
 # Import constants
 from .const import *
 
 LOGGER = logging.getLogger(__name__)
 
-from homeassistant.const import CONF_DEVICE_ID, CONF_TYPE
+from homeassistant.const import CONF_DEVICE_ID, CONF_PASSWORD, CONF_TYPE, CONF_USERNAME
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
-from .edinplus import EdinPlusConfig, edinplus_NPU_instance
+from .edinplus import EdinPlusConfig, edinplus_NPU_instance, NPUAccessError, NPUAuthenticationError
 
 # List of platforms to support. There should be a matching .py file for each,
 # eg <light.py> and <sensor.py>
@@ -23,6 +27,8 @@ async def async_setup_entry(hass, entry) -> bool:
     tcp_port = entry.data.get("tcp_port", DEFAULT_TCP_PORT)  # Default to 26 if not specified
     config = EdinPlusConfig(
         hostname=entry.data["host"],
+        username=entry.data.get(CONF_USERNAME, ""),
+        password=entry.data.get(CONF_PASSWORD, ""),
         tcp_port=tcp_port,
         tcp_preflight_hold=entry.data.get("tcp_preflight_hold", DEFAULT_TCP_PREFLIGHT_HOLD),
         use_chan_to_scn_proxy=entry.data.get("use_chan_to_scn_proxy", True),
@@ -34,30 +40,30 @@ async def async_setup_entry(hass, entry) -> bool:
         auto_suggest_areas=entry.data.get("auto_suggest_areas", True),
     )
     edinplus_npu = edinplus_NPU_instance(config)
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = edinplus_npu
+    edinplus_npu.auth_failure_callback = lambda: entry.async_start_reauth(hass)
     
     LOGGER.info(f"[{entry.data['host']}] Setting up eDIN+ NPU")
     
     # Test connectivity before attempting setup
     LOGGER.debug(f"[{entry.data['host']}] Testing NPU connectivity (HTTP and TCP)")
-    if not await edinplus_npu.async_test_connection():
-        LOGGER.error(
-            f"[{entry.data['host']}] Failed to connect to NPU - "
-            f"ensure NPU is accessible via HTTP (port 80) and TCP (port {tcp_port})"
-        )
-        raise Exception(
-            f"Cannot connect to eDIN+ NPU at {entry.data['host']}. "
-            f"Please verify the NPU is online and accessible."
-        )
-    
-    LOGGER.debug(f"[{entry.data['host']}] NPU connectivity test passed")
-    
-    # Start TCP connection and background monitoring first
-    await edinplus_npu.start()
-    LOGGER.debug(f"[{entry.data['host']}] TCP connection established")
-    
-    # Fetch system info and run discovery
-    await edinplus_npu.async_edinplus_check_systeminfo()
+    try:
+        if not await edinplus_npu.async_test_connection():
+            raise ConfigEntryNotReady("Cannot connect to the NPU via HTTP and TCP")
+        await edinplus_npu.start()
+        await edinplus_npu.async_edinplus_check_systeminfo()
+    except (NPUAuthenticationError, NPUAccessError) as exc:
+        await edinplus_npu.stop()
+        raise ConfigEntryAuthFailed("NPU credentials or administrator access required") from exc
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+        await edinplus_npu.stop()
+        raise ConfigEntryNotReady("Cannot retrieve NPU discovery data") from exc
+    except asyncio.CancelledError:
+        await edinplus_npu.stop()
+        raise
+    except Exception:
+        await edinplus_npu.stop()
+        raise
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = edinplus_npu
     LOGGER.info(
         f"[{entry.data['host']}] Discovery completed: {len(edinplus_npu.lights)} lights, "
         f"{len(edinplus_npu.switches)} switches, {len(edinplus_npu.buttons)} buttons, "
